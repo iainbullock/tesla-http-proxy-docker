@@ -1,50 +1,36 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <style>
-        body {
-            font-family: sans-serif;
-            text-align: center;
-        }
-
-        div.content {
-            width: 100%;
-            padding: 10px;
-        }
-
-        button {
-            padding: 10px;
-            font-size: 14px;
-            width: 300px;
-        }
-    </style>
-</head>
-
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tesla HTTP Proxy setup</title></head>
 <body>
-    <h2>Tesla HTTP Proxy setup</h2>
-    <hr>
-    <div class="content">
-        <a href="https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/authorize?&client_id={{client_id}}&locale=en-US&prompt=login&redirect_uri=https://{{domain}}/callback&response_type=code&scope={{scopes}}&state={{randomstate}}&nonce={{randomnonce}}"
-            target="_blank"><button type="button">1. Generate OAuth token</button></a>
-    </div>
-
-    <div class="content">
-        <a href="https://{{domain}}/.well-known/appspecific/com.tesla.3p.public-key.pem" target="_blank"><button
-                type="button">2. Test public key endpoint</button></a>
-    </div>
-    <div class="content">
-        <a href="register-partner-account"><button type="button">3. Register Partner account<br />
-                (Make sure test 2 works first)</button></a>
-    </div>
-    <div class="content">
-        <a href="https://tesla.com/_ak/{{domain}}" target="_blank"><button type="button">4. Enrol private key into your
-                vehicle</button></a>
-    </div>
-    <div class="content">
-        <a href="shutdown"><button type="button">5. Shutdown Flask server</button></a>
-    </div>
+<h1>Tesla HTTP Proxy setup</h1>
+{% if not operator %}
+<form method="post" action="/login">
+  <label>Setup password <input type="password" name="password" required autocomplete="off"></label>
+  <button>Sign in</button>
+</form>
+<p>Read the temporary password from /data/setup_password using your Docker host.</p>
+{% else %}
+{% if mode != 'reauth' %}
+<p><a href="https://{{ domain }}/.well-known/appspecific/com.tesla.3p.public-key.pem" target="_blank" rel="noopener noreferrer">Check public key endpoint</a></p>
+<form method="post" action="/register-partner-account">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button>Verify and register partner account</button>
+  {% if progress.registered %}<span>Verified</span>{% endif %}
+</form>
+{% endif %}
+<form method="post" action="/authorize">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button {% if mode != 'reauth' and not progress.registered %}disabled{% endif %}>Authorize with Tesla</button>
+  {% if progress.authorized %}<span>Authorized</span>{% endif %}
+</form>
+{% if mode != 'reauth' %}
+<p><a href="https://www.tesla.com/_ak/{{ domain }}" target="_blank" rel="noopener noreferrer">Enrol the virtual key in your vehicle</a></p>
+{% endif %}
+<p>Retrieve the refresh token privately from /data/refresh_token for Home Assistant.</p>
+<form method="post" action="/shutdown">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button {% if not progress.authorized or (mode != 'reauth' and not progress.registered) %}disabled{% endif %}>Finish setup and start proxy</button>
+</form>
+{% endif %}
 </body>
-
 </html>

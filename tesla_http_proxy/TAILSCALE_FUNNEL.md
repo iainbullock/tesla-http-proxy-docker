@@ -8,7 +8,7 @@ This guide covers the public endpoint for Tesla partner registration, vehicle ke
 
 The Docker configuration below is based on a separate pilot installation tested in December 2026. Tesla accepted the Funnel hostname in its developer portal, approved the application, registered and returned the matching public key, issued OAuth tokens, and accepted token renewal. Vehicle discovery, charging data, vehicle state and location data worked through a separate Tesla HTTP Proxy.
 
-Vehicle key enrolment and signed vehicle commands with the new pilot key are still awaiting testing. The existing production registration was retained throughout the pilot.
+The revised integrated setup flow also passed partner registration verification, browser OAuth authorization, virtual key enrolment and a signed vehicle command. Token renewal and container recreation were verified. Home Assistant was subsequently migrated to the new application using a dedicated private proxy hostname and trusted TLS certificate. Its existing config entry loaded, renewed both OAuth tokens and returned vehicle telemetry. The previous registration was retained for rollback.
 
 ## Prerequisites
 
@@ -209,39 +209,40 @@ Store the application's Client ID and Client Secret securely. These credentials 
 
 ## 6. Route the temporary OAuth callback
 
-During the setup and registration process, the proxy needs an OAuth callback handler which exchanges a Tesla authorisation code for tokens. Configure the public nginx server to forward only the exact `/callback` path to that handler. The browser-facing authorisation endpoint is `https://auth.tesla.com/oauth2/v3/authorize`; server-side token exchanges use `https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token`.
+During registration, the revised Docker image serves an operator-authenticated setup UI and OAuth callback on port 8099. Both must use the same public HTTPS hostname so the secure session cookie accompanies the callback. Configure nginx to forward only the temporary setup routes. The signing proxy port 443 must remain private.
 
-For example, if your callback backend is on the same Docker network as nginx under the service name `oauth`, and is listening on port 8099, add the following inside the nginx `server` block, above its fallback location. The pilot used a separate OAuth handler with that service name.
+For example, if the proxy setup service is available on the nginx Docker network as `oauth`, add these locations temporarily. If the containers are on different networks, use the actual reachable private host and port instead.
 
 ```nginx
-location = /callback {
-    resolver 127.0.0.11 valid=10s;
-    set $callback_backend http://oauth:8099;
-    proxy_pass $callback_backend;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_read_timeout 40s;
+location ~ ^/(login|authorize|register-partner-account|callback|shutdown)$ {
+    access_log off;
+    error_log /dev/null;
+    resolver 127.0.0.11 valid=30s;
+    set $setup_backend http://oauth:8099;
+    proxy_pass $setup_backend;
+}
+location = / {
+    access_log off;
+    error_log /dev/null;
+    resolver 127.0.0.11 valid=30s;
+    set $setup_backend http://oauth:8099;
+    proxy_pass $setup_backend;
 }
 ```
 
-The callback backend must be reachable via the Docker network and should validate the OAuth `state`, reject unsolicited callbacks, and store tokens securely. Avoid logging OAuth codes, query strings or refresh tokens. Serve any setup and administrative controls through a private interface. The current repository's legacy Flask setup has not yet been updated to implement the isolated callback flow used in the pilot; the example above documents how to connect a suitable handler to Funnel, not a standalone OAuth implementation.
+Replace the existing exact `/` location while setup is active, and keep the exact public-key location and deny-by-default fallback. The backend checks the setup password, validates CSRF and OAuth state, rejects unsolicited callbacks, and stores tokens privately. The OAuth browser endpoint is `https://auth.tesla.com/oauth2/v3/authorize`; server-side token calls use `https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token`.
 
-Recreate the web service after changing a bind-mounted configuration file and test the route before starting authorisation.
-
-```sh
-docker compose up -d --force-recreate web
-docker compose exec web nginx -t
-```
-
-Use your matching key and application credentials to complete partner registration in your Fleet API region, then complete user authorisation. Verify that Tesla's partner public key lookup returns the key you published. The pilot also tested exchanging the resulting refresh token and saving the replacement token securely.
+Read `/data/setup_password` privately from the proxy container and sign in at the public HTTPS origin. Click **Verify and register partner account**, then **Authorize with Tesla**. Retrieve `/data/refresh_token` privately for Home Assistant. Follow the vehicle pairing link and complete setup. This integrated flow was tested successfully against the Funnel pilot.
 
 See [Tesla partner endpoints](https://developer.tesla.com/docs/fleet-api/endpoints/partner-endpoints) and [third-party token authentication](https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens) for the current registration and OAuth requirements.
 
-Once OAuth succeeds, remove the nginx `/callback` location and recreate the web service. The public key path should remain accessible, while the closed callback now returns HTTP 404. Re-enable the callback temporarily if you need to run the OAuth flow again.
+After completing setup, remove the temporary setup locations, restore the original exact `/` location, and reload or recreate only the Funnel web service. The public key remains accessible; `/callback` and the administrative paths should return HTTP 404. Re-enable the temporary routes for a later explicit reauthorization.
 
 ## 7. Complete virtual key enrolment and proxy testing
 
 Open the following URL on a device with the Tesla app and follow the key-pairing instructions. The car must be available to complete pairing as required by Tesla.
+
+If the Tesla app opens but displays a persistent loading spinner, temporarily disconnect Tailscale on the phone and open the link again. In the December 2026 pilot, pairing stalled with Tailscale connected and succeeded immediately after disconnecting it. MagicDNS can direct the phone to the Funnel node's private Tailscale address, where tailnet access policy may block HTTPS. See [Access from inside the tailnet](#access-from-inside-the-tailnet) for the relevant TCP 443 grant. Reconnect Tailscale after pairing is complete.
 
 ```text
 https://tesla.com/_ak/fleet.example-tailnet.ts.net

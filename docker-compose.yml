@@ -1,5 +1,3 @@
-version: '3'
-
 volumes:
   tesla_http_proxy:
     external: true
@@ -9,14 +7,11 @@ services:
     container_name: tesla_http_proxy
     image: "iainbullock/tesla_http_proxy:latest"
  
+    # Application credentials and hostnames are configured in /data/config.sh.
     environment:
-      - TZ='Europe/London'
-      - CLIENT_ID='client_id'
-      - CLIENT_SECRET='client_secret'
-      - DOMAIN='tesla.example.com' # Public FQDN 
-      - PROXY_HOST='hostname.local' # Local hostname (not IP) of this docker host
-      - REGION='Europe, Middle East, Africa' # Change to match your region. Other options are 'North America, Asia-Pacific' or 'China'
-      
+      TZ: Europe/London
+      PROXY_MODE: auto # setup, reauth or proxy may be selected explicitly
+
     stdin_open: true
     tty: true         
    
@@ -36,6 +31,9 @@ services:
         source: /var/lib/docker/volumes/home-assistant/_data/tesla_http_proxy
         target: /share/home-assistant
         
+    # Default private proxy hostname on the same Docker host.
+    extra_hosts:
+      - "tesla-proxy.home.arpa:host-gateway"
     network_mode: bridge
     ports:
       - 4430:443
