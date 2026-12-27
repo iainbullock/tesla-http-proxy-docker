@@ -74,6 +74,30 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(run.SetupError):
             run.canonical_public_key(self.public + self.private)
 
+    def test_file_backed_signing_key(self):
+        key_path = self.data / "signing key.pem"
+        key_path.write_bytes(self.private)
+        self.assertEqual(run.signing_public_key(str(key_path)), self.der)
+        self.args.key_file = str(key_path)
+        csrf = self.login()
+        with patch.object(run.requests, "get", side_effect=[response(200, content=self.public),
+                                                               response(404),
+                                                               response(200, {"response": {"public_key": self.public.decode()}})]), \
+             patch.object(run.requests, "post", side_effect=[response(200, {"access_token": "partner"}), response(200)]):
+            self.assertEqual(self.post("/register-partner-account", csrf).status_code, 302)
+        other = self.data / "other-key.pem"
+        other.write_bytes(subprocess.check_output(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"]))
+        with self.assertRaises(run.SetupError):
+            run.register_partner(self.args, self.public_path, str(other))
+
+    def test_file_backed_key_rejects_other_curves(self):
+        key_path = self.data / "signing.pem"
+        for curve in ("secp256k1", "secp384r1"):
+            with self.subTest(curve=curve):
+                key_path.write_bytes(subprocess.check_output(["openssl", "ecparam", "-name", curve, "-genkey", "-noout"]))
+                with self.assertRaises(run.SetupError):
+                    run.signing_public_key(str(key_path))
+
     def test_partner_registration_and_lookup(self):
         with patch.object(run, "signing_public_key", return_value=self.der), \
              patch.object(run.requests, "get", side_effect=[response(200, content=self.public), response(404),

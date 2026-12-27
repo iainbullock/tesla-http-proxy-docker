@@ -41,7 +41,7 @@ If you would prefer to use a Tailscale-provided public HTTPS hostname without pu
 
  - Click **Authorize with Tesla** and approve the required scopes. The callback validates the authorization state and saves the token files privately. Retrieve `/data/refresh_token` for Home Assistant through the Docker host, without copying it into logs. The access token and refresh token are rotated by HA after handoff.
 
- - Open the vehicle enrolment link on your phone and follow the Tesla app prompts. The vehicle receives the public key; the signing private key stays in the proxy's keyring.
+ - Open the vehicle enrolment link on your phone and follow the Tesla app prompts. The vehicle receives the public key while the signing private key stays in its configured local storage. If using Tailscale Funnel and pairing stalls, see the [mobile pairing instructions](./tesla_http_proxy/TAILSCALE_FUNNEL.md#7-complete-virtual-key-enrolment-and-proxy-testing).
 
  - Click **Finish setup and start proxy**. Remove public routing to the temporary setup UI and callback; keep the public key endpoint available. The TLS proxy on port 4430 is for private network access by Home Assistant.
 
@@ -69,6 +69,8 @@ For services running on different physical hosts or virtual machines, map `tesla
 The existing `/data/config.sh` remains authoritative. `PROXY_MODE` is optional and defaults to `auto` (legacy token-bearing installations start the proxy, new installations start setup). `setup` runs full registration; `reauth` runs OAuth only for an existing application; `proxy` starts the proxy directly. Set the mode in the container environment for the required operation, then return it to `auto` after completing setup or reauthorization. The setup UI requires HTTPS so the session cookie can be sent to the callback.
 
 The default scopes include vehicle data, location, commands and charging. Override `SCOPES` in `/data/config.sh` if your application needs different granted scopes, e.g. energy permissions. Keep `openid` and `offline_access`. You may use `CLIENT_SECRET_FILE` to read the secret from a private mounted file rather than embedding it in the configuration. The startup script restricts permissions on persistent credential files and never prints their contents.
+
+By default the proxy stores its signing key in the password-store keyring. To reuse an existing Tesla signing key stored in an unencrypted EC P-256 PEM file, mount that file read-only in the container and set `TESLA_KEY_FILE` in `/data/config.sh` or the container environment to its absolute container path, for example `/run/secrets/tesla_signing_key.pem`. Restrict access to the source file and keep a private backup. Setup and the running proxy use the same key. Any existing published public key must match it. Keep the file available on subsequent restarts.
 
 Before upgrading, back up `/data` privately (including GPG and password-store), the published public key and the HA certificate. The signing key is never force-regenerated. If its public file is missing, startup derives it again from the existing key. A missing signing key, mismatched published key, or inconsistent TLS material stops startup with an explicit diagnostic. New TLS certificates include a DNS subject alternative name. Existing matching certificates, including older CN-only certificates, are retained. To replace a TLS certificate intentionally, back up and update both the proxy key/certificate and HA's trusted copy together. Do not remove signing-key material to renew TLS.
 

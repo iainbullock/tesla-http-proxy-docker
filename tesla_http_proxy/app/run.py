@@ -52,7 +52,7 @@ def private_write(path, value):
 def openssl_public(data, *, pem=False, private=False):
     command = ["openssl", "pkey"]
     if private:
-        command.append("-pubout")
+        command.extend(["-passin", "pass:", "-pubout"])
     else:
         command.append("-pubin")
         if not pem:
@@ -81,7 +81,12 @@ def canonical_public_key(data):
     return openssl_public(decoded)
 
 
-def signing_public_key():
+def signing_public_key(key_file=None):
+    if key_file:
+        try:
+            return openssl_public(Path(key_file).read_bytes(), private=True)
+        except OSError as exc:
+            raise SetupError("Could not read the configured signing key") from exc
     try:
         exported = subprocess.run(
             ["tesla-keygen", "-keyring-type", "pass", "-key-name", "myself", "export"],
@@ -108,9 +113,9 @@ def token_exchange(fields):
     return checked_json(requests.post(TOKEN_URL, data=fields, timeout=30, allow_redirects=False), "Token exchange")
 
 
-def verify_public_endpoint(domain, public_path):
+def verify_public_endpoint(domain, public_path, key_file=None):
     local = canonical_public_key(public_path.read_bytes())
-    if not hmac.compare_digest(local, signing_public_key()):
+    if not hmac.compare_digest(local, signing_public_key(key_file)):
         raise SetupError("Local public key does not match the signing key")
     response = requests.get(f"https://{domain}{KEY_PATH}", timeout=20, allow_redirects=False)
     if response.status_code != 200 or len(response.content) > 4096:
@@ -120,8 +125,8 @@ def verify_public_endpoint(domain, public_path):
     return local
 
 
-def register_partner(args, public_path):
-    local = verify_public_endpoint(args.domain, public_path)
+def register_partner(args, public_path, key_file=None):
+    local = verify_public_endpoint(args.domain, public_path, key_file)
     audience = AUDIENCES[args.region]
     token = token_exchange({"grant_type": "client_credentials", "client_id": args.client_id,
                             "client_secret": args.client_secret, "scope": args.scopes, "audience": audience})
@@ -204,7 +209,7 @@ def create_app(args, data_dir=Path("/data"), public_path=Path("/share/nginx/com.
     def register():
         operator_required()
         with lock:
-            register_partner(args, public_path)
+            register_partner(args, public_path, getattr(args, "key_file", None))
             progress["registered"] = True
         logger.info("Verified partner registration and public key")
         return redirect("/")
@@ -268,6 +273,7 @@ def main():
         parser.add_argument("--" + name, default=os.environ.get(name.upper().replace("-", "_")))
     parser.add_argument("--region", choices=AUDIENCES, default=os.environ.get("REGION"))
     parser.add_argument("--scopes", default=os.environ.get("SCOPES", DEFAULT_SCOPES))
+    parser.add_argument("--key-file", default=os.environ.get("TESLA_KEY_FILE"))
     parser.add_argument("--mode", choices=("setup", "reauth"), default="setup")
     args = parser.parse_args()
     if not all((args.client_id, args.client_secret, args.domain, args.proxy_host, args.region)):
@@ -280,6 +286,8 @@ def main():
     # Werkzeug access logs contain callback query strings (authorization codes).
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     logger.info("Setup server starting. Read /data/setup_password privately to sign in.")
+    if args.key_file and not Path(args.key_file).is_file():
+        parser.error("TESLA_KEY_FILE must reference a readable private signing key")
     create_app(args).run(port=8099, debug=False, host="0.0.0.0")
 
 

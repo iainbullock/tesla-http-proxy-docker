@@ -36,13 +36,16 @@ wait_tls() {
     done
     docker logs "$name"; return 1
 }
+wait_setup() {
+    for attempt in $(seq 1 60); do
+        if docker exec "$name" python3 -c 'from urllib.request import urlopen; assert b"Setup password" in urlopen("http://127.0.0.1:8099/",timeout=1).read()' 2>/dev/null; then return 0; fi
+        if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then docker logs "$name"; return 1; fi
+        sleep 1
+    done
+    docker logs "$name"; return 1
+}
 start auto
-for attempt in $(seq 1 60); do
-    if docker exec "$name" python3 -c 'from urllib.request import urlopen; r=urlopen("http://127.0.0.1:8099/",timeout=1); assert b"Setup password" in r.read()' 2>/dev/null; then break; fi
-    if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then docker logs "$name"; exit 1; fi
-    sleep 1
-done
-docker exec "$name" python3 -c 'from urllib.request import urlopen; assert b"Setup password" in urlopen("http://127.0.0.1:8099/",timeout=1).read()'
+wait_setup
 [ "$(docker exec "$name" stat -c %a /data/setup_password)" = 600 ]
 stop
 # The explicit proxy mode never uses the OAuth secret or makes external requests.
@@ -105,3 +108,31 @@ if [ -n "$legacy_image" ]; then
     echo 'Previous-image data upgrade and legacy certificate preservation passed.'
     fixture=$old_fixture
 fi
+
+# Reuse a file-backed signing key, including a path containing spaces.
+stop
+mkdir -p "$fixture/file-key/data" "$fixture/file-key/public" "$fixture/file-key/ha"
+cp "$fixture/data/config.sh" "$fixture/file-key/data/config.sh"
+fixture="$fixture/file-key"
+printf "\nTESLA_KEY_FILE='/data/signing key.pem'\n" >> "$fixture/data/config.sh"
+docker run --rm --network none --entrypoint /bin/ash -v "$fixture/data:/data" "$image" -c 'umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "/data/signing key.pem"'
+start setup
+wait_setup
+stop
+public="$fixture/public/com.tesla.3p.public-key.pem"
+key_hash=$(sha256sum "$public" | cut -d' ' -f1)
+start proxy
+wait_tls
+[ "$(sha256sum "$public" | cut -d' ' -f1)" = "$key_hash" ]
+[ ! -d "$fixture/data/password-store" ]
+stop
+docker run --rm --network none --entrypoint /bin/ash -v "$fixture/data:/data" "$image" -c 'umask 077; openssl ecparam -name secp256k1 -genkey -noout -out "/data/signing key.pem"'
+start proxy
+for attempt in $(seq 1 15); do
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = false ] && break
+    sleep 1
+done
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" != 0 ]
+docker logs "$name" 2>&1 | grep 'Signing key must contain an EC P-256 key'
+[ "$(sha256sum "$public" | cut -d' ' -f1)" = "$key_hash" ]
+echo 'File-backed setup, proxy startup, key preservation and rejection of secp256k1 passed.'

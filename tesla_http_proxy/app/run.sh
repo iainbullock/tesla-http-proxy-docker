@@ -25,12 +25,16 @@ for file in /data/access_token /data/refresh_token /data/setup_password /data/ke
 done
 
 public=/share/nginx/com.tesla.3p.public-key.pem
+signing_key_file=${TESLA_KEY_FILE:-}
 mkdir -p /share/nginx /share/home-assistant
 scratch=$(mktemp -d /data/.proxy-init.XXXXXX)
 trap 'rm -rf "$scratch"' EXIT
 
 # Never replace a key because a public file or keyring has gone missing.
-if [ ! -f "$PASSWORD_STORE_DIR/.gpg-id" ]; then
+if [ -n "$signing_key_file" ]; then
+  [ -f "$signing_key_file" ] && [ -r "$signing_key_file" ] || fail 'TESLA_KEY_FILE is missing or unreadable'
+  openssl pkey -in "$signing_key_file" -passin pass: -pubout -out "$scratch/signing.pem" || fail 'TESLA_KEY_FILE is not a valid unencrypted private signing key'
+elif [ ! -f "$PASSWORD_STORE_DIR/.gpg-id" ]; then
   if [ -e "$public" ] || [ -e /data/access_token ] || [ -e /data/refresh_token ] || [ -e /data/setup_complete ] || [ -e /data/key.pem ] || [ -d "$GNUPGHOME" ] || [ -d "$PASSWORD_STORE_DIR" ]; then
     fail 'Existing installation evidence but no initialized keyring; restore the original signing key from backup'
   fi
@@ -39,10 +43,13 @@ if [ ! -f "$PASSWORD_STORE_DIR/.gpg-id" ]; then
   pass init myself
   tesla-keygen -keyring-type pass -key-name myself create > "$scratch/generated.pem"
 fi
-if ! tesla-keygen -keyring-type pass -key-name myself export | openssl pkey -pubout -out "$scratch/signing.pem"; then
-  fail 'Cannot recover the existing signing key; restore the keyring from backup'
+if [ -z "$signing_key_file" ]; then
+  if ! tesla-keygen -keyring-type pass -key-name myself export | openssl pkey -pubout -out "$scratch/signing.pem"; then
+    fail 'Cannot recover the existing signing key; restore the keyring from backup'
+  fi
 fi
 openssl pkey -pubin -in "$scratch/signing.pem" -outform DER > "$scratch/signing.der"
+openssl pkey -pubin -in "$scratch/signing.pem" -text_pub -noout | grep -Fx 'ASN1 OID: prime256v1' >/dev/null || fail 'Signing key must contain an EC P-256 key'
 if [ -f "$public" ]; then
   if grep -q "PRIVATE KEY" "$public"; then fail 'Published file contains private key material; remove it from public access immediately'; fi
   openssl pkey -pubin -in "$public" -outform DER > "$scratch/published.der" || fail 'Invalid published public key'
@@ -98,6 +105,7 @@ if [ "$MODE" = setup ] || [ "$MODE" = reauth ]; then
   fi
   export CLIENT_ID CLIENT_SECRET DOMAIN PROXY_HOST REGION
   if [ -n "${SCOPES:-}" ]; then export SCOPES; fi
+  export TESLA_KEY_FILE="$signing_key_file"
   python3 /app/run.py --mode "$MODE"
   [ -f /data/setup_complete ] || fail 'Setup did not complete'
 fi
@@ -105,4 +113,7 @@ rm -rf "$scratch"
 trap - EXIT
 # The running proxy needs neither the application secret nor setup tokens.
 unset CLIENT_SECRET CLIENT_SECRET_FILE
+if [ -n "$signing_key_file" ]; then
+  exec tesla-http-proxy -key-file "$signing_key_file" -cert "$cert" -tls-key "$key" -port 443 -host 0.0.0.0
+fi
 exec tesla-http-proxy -keyring-type pass -key-name myself -cert "$cert" -tls-key "$key" -port 443 -host 0.0.0.0

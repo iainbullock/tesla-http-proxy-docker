@@ -8,7 +8,7 @@ This guide covers the public endpoint for Tesla partner registration, vehicle ke
 
 The Docker configuration below is based on a separate pilot installation tested in December 2026. Tesla accepted the Funnel hostname in its developer portal, approved the application, registered and returned the matching public key, issued OAuth tokens, and accepted token renewal. Vehicle discovery, charging data, vehicle state and location data worked through a separate Tesla HTTP Proxy.
 
-Vehicle key enrolment and signed vehicle commands with the new pilot key are still awaiting testing. The existing production registration was retained throughout the pilot.
+The revised integrated setup flow also passed partner registration verification, browser OAuth authorization, virtual key enrolment and a signed vehicle command. Token renewal and container recreation were verified. Home Assistant was subsequently migrated to the new application using a dedicated private proxy hostname and trusted TLS certificate. Its existing config entry loaded, renewed both OAuth tokens and returned vehicle telemetry. The previous registration was retained for rollback.
 
 ## Prerequisites
 
@@ -232,7 +232,7 @@ location = / {
 
 Replace the existing exact `/` location while setup is active, and keep the exact public-key location and deny-by-default fallback. The backend checks the setup password, validates CSRF and OAuth state, rejects unsolicited callbacks, and stores tokens privately. The OAuth browser endpoint is `https://auth.tesla.com/oauth2/v3/authorize`; server-side token calls use `https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token`.
 
-Read `/data/setup_password` privately from the proxy container and sign in at the public HTTPS origin. Click **Verify and register partner account**, then **Authorize with Tesla**. Retrieve `/data/refresh_token` privately for Home Assistant. Follow the vehicle pairing link and complete setup. The previously tested pilot used a separate callback implementation, so the new integrated flow still requires end-to-end pilot validation.
+Read `/data/setup_password` privately from the proxy container and sign in at the public HTTPS origin. Click **Verify and register partner account**, then **Authorize with Tesla**. Retrieve `/data/refresh_token` privately for Home Assistant. Follow the vehicle pairing link and complete setup. This integrated flow was tested successfully against the Funnel pilot.
 
 See [Tesla partner endpoints](https://developer.tesla.com/docs/fleet-api/endpoints/partner-endpoints) and [third-party token authentication](https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens) for the current registration and OAuth requirements.
 
@@ -241,6 +241,8 @@ After completing setup, remove the temporary setup locations, restore the origin
 ## 7. Complete virtual key enrolment and proxy testing
 
 Open the following URL on a device with the Tesla app and follow the key-pairing instructions. The car must be available to complete pairing as required by Tesla.
+
+If the Tesla app opens but displays a persistent loading spinner, temporarily disconnect Tailscale on the phone and open the link again. In the December 2026 pilot, pairing stalled with Tailscale connected and succeeded immediately after disconnecting it. MagicDNS can direct the phone to the Funnel node's private Tailscale address, where tailnet access policy may block HTTPS. See [Access from inside the tailnet](#access-from-inside-the-tailnet) for the relevant TCP 443 grant. Reconnect Tailscale after pairing is complete.
 
 ```text
 https://tesla.com/_ak/fleet.example-tailnet.ts.net
