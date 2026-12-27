@@ -2,7 +2,7 @@
 
 Tested and working as expected with Home Assistant custom integration https://github.com/alandtse/tesla
 
-Originally this was a fork of https://github.com/llamafilm/tesla-http-proxy-addon. All credit to llamafilm (https://github.com/llamafilm) for developing most of this. 
+Originally this was a fork of https://github.com/llamafilm/tesla-http-proxy-addon. Credit to llamafilm (https://github.com/llamafilm) for developing most of this. 
 
 This version provides a standalone docker version instead of a Home Assistant Add-on. This means it can work with versions of Home Assistant which don't allow Add-Ons (e.g. docker version).
 
