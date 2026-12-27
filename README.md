@@ -31,7 +31,7 @@ If you would prefer to use a Tailscale-provided public HTTPS hostname without pu
 
  - Make any required changes required to suit your setup in docker-compose.yml, and deploy the stack. On the first run of the container various files will be initialised and the container will exit
 
- - Enter your configuration parameters in /data/config.sh (/data is mounted as a volume on the docker host). This will override those specified in docker-compose.yml. Note that PROXY_HOST must not be an IP address; it must be a hostname which resolves to the IP address of your docker host in both HA and proxy containers. Change OPTIONS_COMPLETE=0 to OPTIONS_COMPLETE=1 in /data/config.sh when the configuration parameters have been entered 
+ - Enter your configuration parameters in /data/config.sh (/data is mounted as a volume on the docker host). The default `PROXY_HOST` is `tesla-proxy.home.arpa`. Configure name resolution as described below before starting the proxy. Change `OPTIONS_COMPLETE=0` to `OPTIONS_COMPLETE=1` when the configuration parameters have been entered.
  
  - Start the container again. Further configuration will occur, and the Flask service will start to handle the creation of the vehicle keypair with Tesla and installing the key into your vehicle
 
@@ -45,11 +45,26 @@ If you would prefer to use a Tailscale-provided public HTTPS hostname without pu
 
  - Click **Finish setup and start proxy**. Remove public routing to the temporary setup UI and callback; keep the public key endpoint available. The TLS proxy on port 4430 is for private network access by Home Assistant.
 
- - Optionally test using curl. See [DOCS.md](./tesla_http_proxy/DOCS.md) for details (TODO)
+ - Optionally run the [curl connectivity checks](./tesla_http_proxy/DOCS.md#curl-checks).
 
  - Once you are happy it is working, change restart: no to restart: unless-stopped in your docker-compose.yml, and restart the stack
 
- ## Configuration, upgrades and reauthorization
+## Private hostname and Docker networking
+
+The supplied Compose file and nginx template use the private hostname `tesla-proxy.home.arpa`. The public Tesla application domain (`DOMAIN`) is separate. On a single Docker host, Docker can resolve the private name without a LAN DNS record or a fixed subnet address.
+
+Add the following to the **Home Assistant and nginx service definitions** in their respective Compose files. The proxy's supplied Compose file already includes this mapping for its own container.
+
+```yaml
+extra_hosts:
+  - "tesla-proxy.home.arpa:host-gateway"
+```
+
+Docker substitutes its host gateway address when each container is created. Keep the existing `network_mode` of both services. Recreate the affected containers to apply `extra_hosts` so Docker updates the host mappings. Use `https://tesla-proxy.home.arpa:4430` in Home Assistant and `http://tesla-proxy.home.arpa:8099` as the temporary nginx setup upstream. The supplied proxy publishes these host ports.
+
+For services running on different physical hosts or virtual machines, map `tesla-proxy.home.arpa` to the reachable private IP address of the machine running the proxy instead of using `host-gateway` on the remote machines. You can use an equivalent local DNS record. Keep port 4430 private, and use nginx or Funnel for public HTTPS. If a different private hostname is preferred, update `PROXY_HOST`, the HA URL and nginx upstream consistently before generating the TLS certificate. Existing installations should retain their current hostname and certificate unless intentionally migrating them.
+
+## Configuration, upgrades and reauthorization
 
 The existing `/data/config.sh` remains authoritative. `PROXY_MODE` is optional and defaults to `auto` (legacy token-bearing installations start the proxy, new installations start setup). `setup` runs full registration; `reauth` runs OAuth only for an existing application; `proxy` starts the proxy directly. Set the mode in the container environment for the required operation, then return it to `auto` after completing setup or reauthorization. The setup UI requires HTTPS so the session cookie can be sent to the callback.
 
@@ -65,9 +80,11 @@ The image builds Tesla vehicle-command v0.4.1 from its pinned commit and uses Al
 
  - On the 'Tesla - Configuration dialog, click 'Use Fleet API Proxy'
 
- - On the 'Tesla - Configuration' dialog, enter the email address associated with your Tesla Developer account. Obtain the refresh token from /data/refresh_token and enter into the 'Refresh Token' field. Refresh tokens rotate on exchange and expire after three months; pass the fresh token to HA and let HA own subsequent renewal. See the [DOCS.md](./tesla_http_proxy/DOCS.md) for details of how to get a new one. Enter the hostname and port for your proxy in URL format (in my case this is https://macmini.home:4430. It cannot be an IP address). Enter /config/tesla_http_proxy/selfsigned.pem into the 'Proxy SSL certificate' field.
+ - On the 'Tesla - Configuration' dialog, enter the email address associated with your Tesla developer account. Retrieve the fresh token from `/data/refresh_token` and enter it in the 'Refresh Token' field. HA handles subsequent refresh-token rotation. If HA later requests reauthentication, see the [token-generation apps listed by the Tesla Custom Integration](https://github.com/alandtse/tesla). Obtain a Fleet API refresh token for your developer application's Client ID.
 
- - If the initialisation is successful, you will be presented with a 'Success!' dialog, with your name of your vehicle shown. Click the 'Finish' button and the entities for your vehicle will have been created. If the integration fails to setup, the most likely issues are: your refresh token has expired; or the SSL certificate that HA uses to connect to the proxy is invalid (e.g. you used an IP rather than hostname, the hostname doesn't resolve to the IP address of your docker host in both HA and proxy containers)
+ - Enter `https://tesla-proxy.home.arpa:4430` as the proxy URL if using the supplied default hostname. Otherwise use `https://<PROXY_HOST>:4430`. The hostname must match the TLS certificate and resolve from within HA. Enter `/config/tesla_http_proxy/selfsigned.pem` as the 'Proxy SSL certificate'.
+
+ - If the initialisation is successful, you will be presented with a 'Success!' dialog, with your name of your vehicle shown. Click the 'Finish' button and the entities for your vehicle will have been created. If the integration fails to setup, the most likely issues are: your refresh token has expired; or the SSL certificate that HA uses to connect to the proxy is invalid (e.g. you used an IP rather than hostname, the hostname does not resolve to the proxy Docker host from HA)
 
  - Test the integration, in particular by issuing a command e.g. to open the boot. If that fails, most likely culprit is that your webserver is not serving your vehicle's public key (com.tesla.3p.public-key.pem) to Tesla which is required for commands to work
    

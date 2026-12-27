@@ -3,7 +3,7 @@
 CLIENT_ID='client_id'
 CLIENT_SECRET='client_secret'
 DOMAIN='tesla.example.com' # Public FQDN 
-PROXY_HOST='hostname.local' # Local hostname (not IP) of this docker host
+PROXY_HOST='tesla-proxy.home.arpa' # Private TLS hostname; see README for name resolution
 REGION='Europe, Middle East, Africa' # Change to match your region
 # Optional: read the client secret from a private mounted file instead.
 # CLIENT_SECRET_FILE=/run/secrets/tesla_client_secret
