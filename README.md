@@ -13,7 +13,7 @@ This docker runs the official Tesla HTTP Proxy to allow Fleet API requests on mo
 ## About
 Runs a temporary Flask web server to handle initial Tesla authorization flow and store the refresh token.  Once that is complete, it quits Flask and runs Tesla's HTTP Proxy code in Go.
 
-Setting this up is fairly complex.  Please read [DOCS.md](./tesla_http_proxy/DOCS.md) for details (TODO), or follow the high level summary below:
+Setting this up is fairly complex.  Please read [DOCS.md](./tesla_http_proxy/DOCS.md) for troubleshooting, or follow the high level summary below:
 
 ## Installation and set up
 
@@ -35,36 +35,37 @@ If you would prefer to use a Tailscale-provided public HTTPS hostname without pu
  
  - Start the container again. Further configuration will occur, and the Flask service will start to handle the creation of the vehicle keypair with Tesla and installing the key into your vehicle
 
- - Enter the URL of your FQDN into a web browser. A page titled 'Tesla HTTP Proxy setup' will appear. Click the '1. Generate OAuth token' button. This will open another web page inviting you to login into to Tesla. You will then be offered to allow the application to access your Tesla account. Click all the check boxes and press the Allow button
+ - Open your public HTTPS FQDN in a browser. Read the temporary setup password privately from `/data/setup_password` inside the container (for example, `docker exec tesla_http_proxy cat /data/setup_password`). Enter it on the setup page. Never put this password or the refresh token in a public log or issue.
 
- - The callback will then occur which if successful will display a page saying 'Authorization complete'. The has generated a public/private key pair for Tesla Vehicle Commands, and the initial Access and Refresh tokens for the API access. Click the 'You can now close this browser instance' button
+ - Check the public key URL, then click **Verify and register partner account**. The setup server checks that the served P-256 key matches its signing key and verifies the registration by retrieving the key from Tesla. A previously registered matching key is accepted. Resolve mismatches before continuing.
 
- - Return to the 'Tesla HTTP Proxy setup' page. Click the '2. Test public key endpoint' button. This will download the public key (com.tesla.3p.public-key.pem). You don't need to keep the downloaded key. You must keep this accessible to the internet or Tesla will reject your commands made through the proxy. You may have to manually copy the public key to a suitable location in the document root on your webserver. Make sure this test works before proceeding
+ - Click **Authorize with Tesla** and approve the required scopes. The callback validates the authorization state and saves the token files privately. Retrieve `/data/refresh_token` for Home Assistant through the Docker host, without copying it into logs. The access token and refresh token are rotated by HA after handoff.
 
- - Return to the 'Tesla HTTP Proxy setup' page. Click the '3. Register Partner account' button. This generates the Partner Authentication token, and registers the account for API access. There isn't any feedback whether this works or not. Check the logs you will see something like this:
-   
-[16:14:02] main:INFO: *** Generating Partner Authentication Token ***
-[16:14:03] main:INFO: {"access_token":"LongString","expires_in":28800,"token_type":"Bearer"}
-[16:14:03] main:INFO: *** Registering Tesla account ***
-[16:14:05] main:INFO: {"response":{"account_id":"XXXX-XXX-XXXX-XXX","domain":"tesla.example.com","name":"TeslaH","description":"Home automation for my Tesla. Application is for personal use only","csr":null,"client_id":"XX-XXXX-XX-XXXXXXXXXX","ca":null,"created_at":"2024-02-28T13:50:49.494Z","updated_at":"2024-04-07T16:14:05.827Z","enterprise_tier":"free","issuer":null,"csr_updated_at":null,"public_key":"FairlyLongString"}}
-[16:14:05] werkzeug:INFO: 192.168.1.5 - - [07/Apr/2024 16:14:05] "GET /register-partner-account HTTP/1.0" 302 -
-[16:14:05] werkzeug:INFO: 192.168.1.5 - - [07/Apr/2024 16:14:05] "GET /?success=1 HTTP/1.0" 200 -
+ - Open the vehicle enrolment link on your phone and follow the Tesla app prompts. The vehicle receives the public key; the signing private key stays in the proxy's keyring.
 
- -  Return to the 'Tesla HTTP Proxy setup' page. Click the '4. Enrol private key into your vehicle' button. Another Tesla web page will appear inviting you to set up a third party virtual key. There is a QR code which you should scan with your phone (which already has the Tesla App installed and setup for your Tesla account). Approve the key in the Tesla app, which if successful will install it into your vehicle. You can close this webpage
-
- - Return to the 'Tesla HTTP Proxy setup' page. Click 'Shutdown Flask Server'. This will do as it says. From now on the proxy server will continue to run in the docker contianer and listen for requests
+ - Click **Finish setup and start proxy**. Remove public routing to the temporary setup UI and callback; keep the public key endpoint available. The TLS proxy on port 4430 is for private network access by Home Assistant.
 
  - Optionally test using curl. See [DOCS.md](./tesla_http_proxy/DOCS.md) for details (TODO)
 
  - Once you are happy it is working, change restart: no to restart: unless-stopped in your docker-compose.yml, and restart the stack
 
- ## Setup Home Assistant Custom Integration ##
+ ## Configuration, upgrades and reauthorization
+
+The existing `/data/config.sh` remains authoritative. `PROXY_MODE` is optional and defaults to `auto` (legacy token-bearing installations start the proxy, new installations start setup). `setup` runs full registration; `reauth` runs OAuth only for an existing application; `proxy` starts the proxy directly. Set the mode in the container environment for the required operation, then return it to `auto` after completing setup or reauthorization. The setup UI requires HTTPS so the session cookie can be sent to the callback.
+
+The default scopes include vehicle data, location, commands and charging. Override `SCOPES` in `/data/config.sh` if your application needs different granted scopes, e.g. energy permissions. Keep `openid` and `offline_access`. You may use `CLIENT_SECRET_FILE` to read the secret from a private mounted file rather than embedding it in the configuration. The startup script restricts permissions on persistent credential files and never prints their contents.
+
+Before upgrading, back up `/data` privately (including GPG and password-store), the published public key and the HA certificate. The signing key is never force-regenerated. If its public file is missing, startup derives it again from the existing key. A missing signing key, mismatched published key, or inconsistent TLS material stops startup with an explicit diagnostic. New TLS certificates include a DNS subject alternative name. Existing matching certificates, including older CN-only certificates, are retained. To replace a TLS certificate intentionally, back up and update both the proxy key/certificate and HA's trusted copy together. Do not remove signing-key material to renew TLS.
+
+The image builds Tesla vehicle-command v0.4.1 from its pinned commit and uses Alpine 3.23. Run the offline setup tests with `python3 -m unittest discover -s tests -v` in an environment with Flask, requests and OpenSSL installed.
+
+## Setup Home Assistant Custom Integration ##
  
  - Install using HACS. Start the config flow. 
 
  - On the 'Tesla - Configuration dialog, click 'Use Fleet API Proxy'
 
- - On the 'Tesla - Configuration' dialog, enter the email address associated with your Tesla Developer account. Obtain the refresh token from /data/refresh_token and enter into the 'Refresh Token' field. Note refresh tokens only work once and only last a short time before they expire. See the [DOCS.md](./tesla_http_proxy/DOCS.md) for details of how to get a new one (TODO). Enter the hostname and port for your proxy in URL format (in my case this is https://macmini.home:4430. It cannot be an IP address). Enter /config/tesla_http_proxy/selfsigned.pem into the 'Proxy SSL certificate' field.
+ - On the 'Tesla - Configuration' dialog, enter the email address associated with your Tesla Developer account. Obtain the refresh token from /data/refresh_token and enter into the 'Refresh Token' field. Refresh tokens rotate on exchange and expire after three months; pass the fresh token to HA and let HA own subsequent renewal. See the [DOCS.md](./tesla_http_proxy/DOCS.md) for details of how to get a new one. Enter the hostname and port for your proxy in URL format (in my case this is https://macmini.home:4430. It cannot be an IP address). Enter /config/tesla_http_proxy/selfsigned.pem into the 'Proxy SSL certificate' field.
 
  - If the initialisation is successful, you will be presented with a 'Success!' dialog, with your name of your vehicle shown. Click the 'Finish' button and the entities for your vehicle will have been created. If the integration fails to setup, the most likely issues are: your refresh token has expired; or the SSL certificate that HA uses to connect to the proxy is invalid (e.g. you used an IP rather than hostname, the hostname doesn't resolve to the IP address of your docker host in both HA and proxy containers)
 
